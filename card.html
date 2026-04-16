@@ -1,0 +1,469 @@
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>打码位置调试工具</title>
+    <style>
+      /* ══════════════════════════════════════════
+         核心布局 & 基础样式
+      ══════════════════════════════════════════ */
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      body {
+        background: #0f0f0f;
+        color: #f0f0f0;
+        font-family: -apple-system, "PingFang SC", sans-serif;
+        min-height: 100vh;
+        display: flex;
+        flex-direction: row;
+        justify-content: center;
+        align-items: flex-start;
+        padding: 40px;
+        gap: 60px;
+      }
+
+      /* ── 左侧：视频预览区 ── */
+      .preview-container {
+        flex: 1;
+        max-width: 420px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 24px;
+        position: sticky;
+        top: 40px;
+      }
+
+      .video-box {
+        position: relative;
+        width: 100%;
+        max-height: 70vh;
+        border-radius: 16px;
+        overflow: hidden;
+        background: #1a1a2e;
+        aspect-ratio: 9 / 16;
+        display: flex;
+        flex-direction: column; /* 确保内容垂直排列 */
+        align-items: center; /* 核心：水平居中 */
+        justify-content: center; /* 核心：垂直居中 */
+        text-align: center; /* 确保多行文本自身也居中 */
+        box-shadow: 0 20px 40px rgba(0, 0, 0, 0.4);
+      }
+
+      .video-box video {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+      }
+
+      .blur-mask {
+        position: absolute;
+        backdrop-filter: blur(18px) brightness(0.95);
+        -webkit-backdrop-filter: blur(18px) brightness(0.95);
+        background: rgba(255, 255, 255, 0.08);
+        border-radius: 6px;
+        pointer-events: none;
+        z-index: 10;
+        transition:
+          outline 0.2s,
+          left 0.1s,
+          width 0.1s; /* 添加平滑过渡 */
+      }
+
+      .blur-mask.debug-outline {
+        outline: 2px dashed #e8ff5a;
+      }
+
+      /* ── 下置功能区（倍速、重播） ── */
+      .controls-area {
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 16px;
+      }
+
+      .speed-bar {
+        display: flex;
+        gap: 12px;
+        justify-content: center;
+      }
+
+      .btn {
+        background: #1a1a1a;
+        color: #aaa;
+        border: 1px solid #333;
+        border-radius: 10px;
+        cursor: pointer;
+        transition: all 0.2s;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        user-select: none;
+      }
+
+      .speed-btn {
+        width: 65px;
+        height: 40px;
+        font-size: 14px;
+      }
+      .speed-btn.active {
+        background: #e8ff5a;
+        color: #000;
+        border-color: #e8ff5a;
+        font-weight: 600;
+      }
+      .replay-btn {
+        width: 100%;
+        max-width: 200px;
+        height: 48px;
+        font-size: 15px;
+        color: #e8ff5a;
+        border-color: rgba(232, 255, 90, 0.3);
+      }
+      .replay-btn:active {
+        background: #2a2a2a;
+        transform: scale(0.98);
+      }
+
+      /* ── 右侧：调试面板 ── */
+      .debug-panel {
+        width: 380px;
+        background: #1a1a1a;
+        border: 1px solid #2a2a2a;
+        border-radius: 14px;
+        padding: 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        flex-shrink: 0;
+      }
+
+      .debug-panel h3 {
+        font-size: 14px;
+        color: #e8ff5a;
+        text-transform: uppercase;
+        margin-bottom: 8px;
+        padding-bottom: 12px;
+        border-bottom: 1px solid #2a2a2a;
+      }
+
+      /* 新增居中选项样式 */
+      .center-control {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        background: #222;
+        padding: 12px;
+        border-radius: 8px;
+        margin-bottom: 10px;
+        border: 1px solid #333;
+      }
+      .center-control label {
+        font-size: 14px;
+        color: #eee;
+        cursor: pointer;
+        flex: 1;
+      }
+      .center-control input[type="checkbox"] {
+        width: 18px;
+        height: 18px;
+        accent-color: #e8ff5a;
+        cursor: pointer;
+      }
+
+      .debug-row {
+        display: grid;
+        grid-template-columns: 70px 1fr 50px;
+        align-items: center;
+        gap: 12px;
+        transition: opacity 0.3s;
+      }
+
+      /* 置灰样式 */
+      .debug-row.disabled {
+        opacity: 0.3;
+        pointer-events: none;
+      }
+
+      .debug-row label {
+        font-size: 13px;
+        color: #888;
+      }
+      .debug-row input[type="range"] {
+        accent-color: #e8ff5a;
+        cursor: pointer;
+        width: 100%;
+      }
+      .debug-row .val {
+        font-size: 13px;
+        color: #ccc;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .copy-btn {
+        margin-top: 10px;
+        padding: 14px;
+        background: #e8ff5a;
+        color: #000;
+        border: none;
+        border-radius: 10px;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .copy-output {
+        font-size: 12px;
+        color: #777;
+        background: #0a0a0a;
+        border-radius: 8px;
+        padding: 12px;
+        font-family: "SFMono-Regular", Consolas, monospace;
+        word-break: break-all;
+        border: 1px solid #222;
+        min-height: 50px;
+        line-height: 1.4;
+      }
+
+      @media (max-width: 900px) {
+        body {
+          flex-direction: column;
+          align-items: center;
+        }
+        .preview-container,
+        .debug-panel {
+          width: 100%;
+          max-width: 420px;
+          position: static;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="preview-container">
+      <div class="video-box">
+        <video id="vid" src="" playsinline muted style="display: none"></video>
+        <div class="placeholder-text" id="placeholder">
+          <div style="font-size: 40px; margin-bottom: 10px; color: #444">
+            🎬
+          </div>
+          <div style="font-size: 14px; color: #444">将视频文件拖入此处预览</div>
+        </div>
+        <div
+          class="blur-mask debug-outline"
+          id="blurMask"
+          style="left: 5%; top: 75%; width: 90%; height: 15%"
+        ></div>
+      </div>
+
+      <div class="controls-area">
+        <div class="speed-bar">
+          <div class="btn speed-btn" onclick="setSpeed(0.5)">0.5×</div>
+          <div class="btn speed-btn" onclick="setSpeed(0.75)">0.75×</div>
+          <div class="btn speed-btn active" id="btn1x" onclick="setSpeed(1.0)">
+            1.0×
+          </div>
+          <div class="btn speed-btn" onclick="setSpeed(1.25)">1.25×</div>
+          <div class="btn speed-btn" onclick="setSpeed(1.5)">1.5×</div>
+        </div>
+        <div class="btn replay-btn" onclick="replayVideo()">↺ 重播视频</div>
+      </div>
+    </div>
+
+    <div class="debug-panel">
+      <h3>🎯 遮罩位置参数调试</h3>
+
+      <div class="center-control">
+        <input
+          type="checkbox"
+          id="autoCenter"
+          onchange="toggleAutoCenter()"
+          checked
+        />
+        <label href="javascript:void(0)" for="autoCenter"
+          >保持水平居中对齐</label
+        >
+      </div>
+
+      <div class="debug-row disabled" id="rowLeft">
+        <label>左距离 (X)</label>
+        <input
+          type="range"
+          id="mLeft"
+          min="0"
+          max="100"
+          value="5"
+          oninput="updateMask('left')"
+        />
+        <span class="val" id="vLeft">5%</span>
+      </div>
+
+      <div class="debug-row">
+        <label>顶距离 (Y)</label>
+        <input
+          type="range"
+          id="mTop"
+          min="0"
+          max="100"
+          value="75"
+          oninput="updateMask('top')"
+        />
+        <span class="val" id="vTop">75%</span>
+      </div>
+
+      <div class="debug-row">
+        <label>宽度 (W)</label>
+        <input
+          type="range"
+          id="mWidth"
+          min="10"
+          max="100"
+          value="90"
+          oninput="updateMask('width')"
+        />
+        <span class="val" id="vWidth">90%</span>
+      </div>
+
+      <div class="debug-row">
+        <label>高度 (H)</label>
+        <input
+          type="range"
+          id="mHeight"
+          min="3"
+          max="40"
+          value="15"
+          oninput="updateMask('height')"
+        />
+        <span class="val" id="vHeight">15%</span>
+      </div>
+
+      <button class="copy-btn" onclick="copyParams()">复制 CLI 参数</button>
+      <div class="copy-output" id="copyOut">
+        --mask-left 5% --mask-top 75% --mask-width 90% --mask-height 15%
+      </div>
+    </div>
+
+    <script>
+      // 获取 DOM 元素
+      const vid = document.getElementById("vid");
+      const mask = document.getElementById("blurMask");
+      const autoCenterCheck = document.getElementById("autoCenter");
+      const rowLeft = document.getElementById("rowLeft");
+
+      const inputs = {
+        left: document.getElementById("mLeft"),
+        top: document.getElementById("mTop"),
+        width: document.getElementById("mWidth"),
+        height: document.getElementById("mHeight"),
+      };
+
+      const vals = {
+        left: document.getElementById("vLeft"),
+        top: document.getElementById("vTop"),
+        width: document.getElementById("vWidth"),
+        height: document.getElementById("vHeight"),
+      };
+
+      // 初始化：页面加载时执行一次计算
+      window.onload = function () {
+        toggleAutoCenter();
+      };
+
+      // 拖放逻辑
+      document.addEventListener("dragover", (e) => e.preventDefault());
+      document.addEventListener("drop", (e) => {
+        e.preventDefault();
+        const file = e.dataTransfer.files[0];
+        if (!file || !file.type.startsWith("video/")) return;
+        vid.src = URL.createObjectURL(file);
+        vid.style.display = "block";
+        document.getElementById("placeholder").style.display = "none";
+        vid.play().catch(() => {});
+      });
+
+      // 核心逻辑：切换自动居中状态
+      function toggleAutoCenter() {
+        const isCentered = autoCenterCheck.checked;
+
+        if (isCentered) {
+          rowLeft.classList.add("disabled"); // 视觉置灰
+          inputs.left.disabled = true; // 禁用输入
+          // 初始计算一次居中 Left
+          recalcCenterLeft();
+        } else {
+          rowLeft.classList.remove("disabled");
+          inputs.left.disabled = false;
+        }
+        updateMaskVisual(); // 更新画面
+      }
+
+      // 核心算法：根据宽度重新计算 Left，实现双向伸展
+      function recalcCenterLeft() {
+        const width = parseInt(inputs.width.value);
+        // 公式：Left = (容器100% - 宽度%) / 2
+        const newLeft = (100 - width) / 2;
+
+        // 更新 Left 滑块的值和文本显示，但滑块本身仍是 disabled 状态
+        inputs.left.value = newLeft;
+        vals.left.textContent = newLeft.toFixed(0) + "%";
+      }
+
+      // 更新遮罩位置的入口函数
+      function updateMask(type) {
+        // 如果开启了居中，且调整的是宽度，则需要联动计算 Left
+        if (autoCenterCheck.checked && type === "width") {
+          recalcCenterLeft();
+        }
+
+        // 更新UI上的数字显示
+        vals[type].textContent = inputs[type].value + "%";
+
+        // 应用到 DOM 样式
+        updateMaskVisual();
+      }
+
+      // 将当前的滑块数值应用到 CSS
+      function updateMaskVisual() {
+        mask.style.left = inputs.left.value + "%";
+        mask.style.top = inputs.top.value + "%";
+        mask.style.width = inputs.width.value + "%";
+        mask.style.height = inputs.height.value + "%";
+      }
+
+      // 复制参数
+      function copyParams() {
+        const cmd = `--mask-left ${inputs.left.value}% --mask-top ${inputs.top.value}% --mask-width ${inputs.width.value}% --mask-height ${inputs.height.value}%`;
+        navigator.clipboard.writeText(cmd).then(() => {
+          const out = document.getElementById("copyOut");
+          out.textContent = "已复制到剪贴板！\n" + cmd;
+          setTimeout(() => {
+            out.textContent = cmd;
+          }, 2000);
+        });
+      }
+
+      // 倍速与重播
+      function setSpeed(s) {
+        vid.playbackRate = s;
+        document
+          .querySelectorAll(".speed-btn")
+          .forEach((b) => b.classList.remove("active"));
+        event.target.classList.add("active");
+      }
+
+      function replayVideo() {
+        if (vid.src) {
+          vid.currentTime = 0;
+          vid.play().catch(() => {});
+        }
+      }
+    </script>
+  </body>
+</html>
